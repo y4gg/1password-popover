@@ -1,0 +1,565 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.9"
+# dependencies = [
+#   "onepassword-sdk==0.4.0",
+# ]
+# ///
+"""Small, non-interactive bridge between Omarchy and the 1Password SDK.
+
+The list command emits only Login overview metadata. Selecting a Login fetches
+that one item and emits its non-secret username plus safe field descriptors. A
+selected secret is kept in this process just long enough to pass it to a
+sensitive, one-paste Wayland clipboard. The serve command keeps one SDK client
+alive for the bar so 1Password's per-process desktop authorization can be
+reused.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
+from urllib.parse import urlparse
+
+
+INTEGRATION_NAME = "Omarchy 1Password Picker"
+INTEGRATION_VERSION = "0.9.3"
+
+
+class PickerError(RuntimeError):
+    """An error whose message is safe to show in the overlay."""
+
+
+class ConfigurationRequired(PickerError):
+    """The desktop SDK account name has not been configured yet."""
+
+
+def emit(*, ok: bool, **values: Any) -> int:
+    print(json.dumps({"ok": ok, **values}, separators=(",", ":")))
+    return 0 if ok else 1
+
+
+def config_path() -> Path:
+    configured_root = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    root = Path(configured_root).expanduser() if configured_root else Path.home() / ".config"
+    return root / "omarchy" / "onepassword-picker.json"
+
+
+def valid_account_name(value: Any) -> str:
+    name = str(value or "").strip()
+    if not name or len(name) > 256 or any(ord(character) < 32 for character in name):
+        raise PickerError("The 1Password account name is missing or invalid.")
+    return name
+
+
+def account_name() -> str:
+    from_environment = os.environ.get("OP_ACCOUNT_NAME", "").strip()
+    if from_environment:
+        return valid_account_name(from_environment)
+
+    path = config_path()
+    try:
+        configured = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise ConfigurationRequired(
+            "Configure the 1Password account from the picker's gear button, or run "
+            "bin/op-picker configure \"YOUR 1PASSWORD ACCOUNT NAME\"."
+        ) from error
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise PickerError(
+            "The picker configuration is invalid. Run bin/op-picker configure again."
+        ) from error
+
+    if not isinstance(configured, dict):
+        raise PickerError("The picker configuration is invalid. Run bin/op-picker configure again.")
+    return valid_account_name(configured.get("accountName"))
+
+
+def command_configure(name: str) -> int:
+    account = valid_account_name(name)
+    destination = config_path()
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    temporary_name = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=".onepassword-picker-",
+            delete=False,
+        ) as temporary:
+            temporary_name = temporary.name
+            json.dump({"accountName": account}, temporary, indent=2)
+            temporary.write("\n")
+        os.chmod(temporary_name, 0o600)
+        os.replace(temporary_name, destination)
+    finally:
+        if temporary_name:
+            try:
+                Path(temporary_name).unlink()
+            except FileNotFoundError:
+                pass
+
+    return emit(ok=True, message=f"Configured 1Password account {account}.")
+
+
+def command_configuration() -> int:
+    try:
+        account = account_name()
+    except ConfigurationRequired:
+        return emit(ok=True, configured=False, accountName="")
+    return emit(ok=True, configured=True, accountName=account)
+
+
+def command_unconfigure() -> int:
+    try:
+        config_path().unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise PickerError("Could not remove the 1Password account configuration.") from error
+    environment_account = os.environ.get("OP_ACCOUNT_NAME", "").strip()
+    if environment_account:
+        account = valid_account_name(environment_account)
+        return emit(
+            ok=True,
+            configured=True,
+            accountName=account,
+            message="Saved account removed; OP_ACCOUNT_NAME is still active.",
+        )
+    return emit(ok=True, configured=False, accountName="", message="Account removed.")
+
+
+def load_sdk() -> tuple[Any, Any, Any]:
+    try:
+        from onepassword import Client, DesktopAuth, ItemFieldType
+    except ImportError as error:
+        raise PickerError(
+            "The 1Password SDK is unavailable. Run this helper directly with uv installed."
+        ) from error
+    return Client, DesktopAuth, ItemFieldType
+
+
+async def sdk_client(account_override: str | None = None) -> Any:
+    Client, DesktopAuth, _ = load_sdk()
+    account = valid_account_name(account_override) if account_override is not None else account_name()
+    return await Client.authenticate(
+        auth=DesktopAuth(account_name=account),
+        integration_name=INTEGRATION_NAME,
+        integration_version=INTEGRATION_VERSION,
+    )
+
+
+def friendly_sdk_error(error: Exception) -> str:
+    name = type(error).__name__.casefold()
+    message = str(error).casefold()
+    if "desktopsessionexpired" in name:
+        return "1Password authorization expired. Retry and approve the new request."
+    if any(word in message for word in ("cancel", "denied", "dismiss")):
+        return "1Password access was canceled."
+    if "account" in message and any(word in message for word in ("not found", "unknown", "match")):
+        return "The configured 1Password account was not found. Run bin/op-picker configure again."
+    if any(word in message for word in ("could not connect", "connection refused", "unavailable")):
+        return "Could not connect to 1Password. Open and unlock the desktop app, then retry."
+    return (
+        "Could not authenticate this plugin with 1Password. Enable Settings > Developer > "
+        "Integrate with other apps, then retry."
+    )
+
+
+def enum_value(value: Any) -> str:
+    return str(getattr(value, "value", value))
+
+
+def first_website(websites: Any) -> str:
+    if not isinstance(websites, list):
+        return ""
+    for website in websites:
+        url = str(getattr(website, "url", "") or "").strip()
+        if urlparse(url).scheme in {"http", "https"}:
+            return url
+    return ""
+
+
+async def list_items(client: Any) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+
+    for vault in await client.vaults.list():
+        vault_id = str(getattr(vault, "id", "") or "")
+        vault_name = str(getattr(vault, "title", "") or "")
+        if not vault_id:
+            continue
+        for overview in await client.items.list(vault_id):
+            if enum_value(getattr(overview, "category", "")) != "Login":
+                continue
+            url = first_website(getattr(overview, "websites", []))
+            items.append(
+                {
+                    "id": str(getattr(overview, "id", "") or ""),
+                    "title": str(getattr(overview, "title", "") or "Untitled login"),
+                    "username": "",
+                    "vaultId": vault_id,
+                    "vault": vault_name,
+                    "url": url,
+                    "domain": urlparse(url).hostname or "",
+                }
+            )
+
+    items.sort(key=lambda item: (item["title"].casefold(), item["vault"].casefold()))
+    return items
+
+
+async def command_list(account_override: str | None = None) -> int:
+    account = valid_account_name(account_override) if account_override is not None else account_name()
+    client = await sdk_client(account)
+    return emit(ok=True, accountName=account, items=await list_items(client))
+
+
+def item_scope(item_id: str, vault_id: str) -> tuple[str, str]:
+    if not item_id or len(item_id) > 256 or not vault_id or len(vault_id) > 256:
+        raise PickerError("The selected login is missing its 1Password identifiers.")
+    return vault_id, item_id
+
+
+def selected_field(item: Any, field: str, item_field_type: Any) -> str:
+    fields = getattr(item, "fields", [])
+    if field in {"username", "password"}:
+        for candidate in fields:
+            identifier = str(getattr(candidate, "id", "") or "").casefold()
+            title = str(getattr(candidate, "title", "") or "").casefold()
+            if identifier == field or title == field:
+                return str(getattr(candidate, "value", "") or "")
+        return ""
+
+    if field == "otp":
+        for candidate in fields:
+            if enum_value(getattr(candidate, "field_type", "")) != enum_value(item_field_type.TOTP):
+                continue
+            details = getattr(candidate, "details", None)
+            content = getattr(details, "content", None)
+            if getattr(content, "error_message", None):
+                continue
+            code = str(getattr(content, "code", "") or "")
+            if code:
+                return code
+        return ""
+
+    raise PickerError("Unsupported credential field.")
+
+
+def field_value(candidate: Any, item_field_type: Any) -> str:
+    if enum_value(getattr(candidate, "field_type", "")) == enum_value(item_field_type.TOTP):
+        details = getattr(candidate, "details", None)
+        content = getattr(details, "content", None)
+        if getattr(content, "error_message", None):
+            return ""
+        return str(getattr(content, "code", "") or "")
+    return str(getattr(candidate, "value", "") or "")
+
+
+def field_kind(candidate: Any, item_field_type: Any) -> str:
+    identifier = str(getattr(candidate, "id", "") or "").casefold()
+    title = str(getattr(candidate, "title", "") or "").casefold()
+    field_type = enum_value(getattr(candidate, "field_type", "")).casefold()
+    if enum_value(getattr(candidate, "field_type", "")) == enum_value(item_field_type.TOTP):
+        return "otp"
+    if identifier == "password" or title == "password" or "concealed" in field_type:
+        return "concealed"
+    if identifier == "username" or title == "username":
+        return "username"
+    return "text"
+
+
+async def item_fields(
+    client: Any,
+    item_id: str,
+    vault_id: str,
+) -> tuple[str, list[dict[str, str]]]:
+    _, _, ItemFieldType = load_sdk()
+    vault_id, item_id = item_scope(item_id, vault_id)
+    item = await client.items.get(vault_id, item_id)
+    username = selected_field(item, "username", ItemFieldType)
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for candidate in getattr(item, "fields", []):
+        identifier = str(getattr(candidate, "id", "") or "").strip()
+        if not identifier or identifier in seen or not field_value(candidate, ItemFieldType):
+            continue
+        seen.add(identifier)
+        label = str(getattr(candidate, "title", "") or "").strip() or identifier
+        result.append(
+            {
+                "id": identifier,
+                "label": label,
+                "kind": field_kind(candidate, ItemFieldType),
+            }
+        )
+    return username, result
+
+
+async def copy_item_field(
+    client: Any,
+    field_id: str,
+    item_id: str,
+    vault_id: str,
+) -> str:
+    if not field_id or len(field_id) > 256:
+        raise PickerError("The selected field is missing its 1Password identifier.")
+
+    _, _, ItemFieldType = load_sdk()
+    vault_id, item_id = item_scope(item_id, vault_id)
+    item = await client.items.get(vault_id, item_id)
+    for candidate in getattr(item, "fields", []):
+        if str(getattr(candidate, "id", "") or "") != field_id:
+            continue
+        value = field_value(candidate, ItemFieldType)
+        label = str(getattr(candidate, "title", "") or "").strip() or field_id
+        if not value:
+            raise PickerError(f"The {label} field is empty.")
+        copy_to_clipboard(value)
+        return f"{label} copied for one paste."
+    raise PickerError("That field no longer exists on this login. Refresh and retry.")
+
+
+def require_command(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise PickerError(f"Required command is not installed: {name}")
+    return path
+
+
+def copy_to_clipboard(value: str) -> None:
+    clipboard = subprocess.run(
+        [require_command("wl-copy"), "--paste-once", "--sensitive", "--trim-newline"],
+        input=value.encode("utf-8"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if clipboard.returncode != 0:
+        raise PickerError("Could not access the Wayland clipboard.")
+
+
+async def copy_field(
+    client: Any,
+    field: str,
+    item_id: str,
+    vault_id: str,
+) -> str:
+    labels = {"username": "Username", "password": "Password", "otp": "One-time password"}
+    label = labels.get(field)
+    if label is None:
+        raise PickerError("Unsupported credential field.")
+
+    _, _, ItemFieldType = load_sdk()
+    vault_id, item_id = item_scope(item_id, vault_id)
+    item = await client.items.get(vault_id, item_id)
+    value = selected_field(item, field, ItemFieldType)
+    if not value:
+        raise PickerError(f"This login has no {label.lower()} field.")
+
+    copy_to_clipboard(value)
+    return f"{label} copied for one paste."
+
+
+async def command_fields(
+    item_id: str,
+    vault_id: str,
+    account_override: str | None = None,
+) -> int:
+    client = await sdk_client(account_override)
+    username, fields = await item_fields(client, item_id, vault_id)
+    return emit(ok=True, username=username, fields=fields)
+
+
+async def command_copy_item_field(
+    field_id: str,
+    item_id: str,
+    vault_id: str,
+    account_override: str | None = None,
+) -> int:
+    client = await sdk_client(account_override)
+    return emit(
+        ok=True,
+        message=await copy_item_field(client, field_id, item_id, vault_id),
+    )
+
+
+async def command_copy(
+    field: str,
+    item_id: str,
+    vault_id: str,
+    account_override: str | None = None,
+) -> int:
+    client = await sdk_client(account_override)
+    return emit(ok=True, message=await copy_field(client, field, item_id, vault_id))
+
+
+def command_open(url: str) -> int:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise PickerError("This login has no safe website URL.")
+
+    subprocess.Popen(
+        [require_command("xdg-open"), url],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return emit(ok=True, message="Opening login website.")
+
+
+def error_payload(error: Exception) -> dict[str, Any]:
+    if isinstance(error, ConfigurationRequired):
+        return {"ok": False, "error": str(error), "needsConfiguration": True}
+    if isinstance(error, PickerError):
+        return {"ok": False, "error": str(error)}
+    return {"ok": False, "error": friendly_sdk_error(error)}
+
+
+async def command_serve() -> int:
+    """Serve bar requests while retaining one authorized SDK client."""
+    client: Any = None
+    client_account = ""
+    reader = asyncio.StreamReader()
+    protocol = asyncio.StreamReaderProtocol(reader)
+    await asyncio.get_running_loop().connect_read_pipe(lambda: protocol, sys.stdin)
+
+    while True:
+        encoded_line = await reader.readline()
+        if encoded_line == b"":
+            return 0
+        line = encoded_line.decode("utf-8", errors="replace")
+
+        request_id: Any = None
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict):
+                raise PickerError("The picker sent an invalid helper request.")
+            request_id = request.get("id")
+            command = str(request.get("command", ""))
+
+            if command in {"list", "fields", "copy", "copy-field"}:
+                requested_account = account_name()
+                if client is None or requested_account != client_account:
+                    client = await sdk_client(requested_account)
+                    client_account = requested_account
+
+            if command == "list":
+                response: dict[str, Any] = {
+                    "ok": True,
+                    "accountName": client_account,
+                    "items": await list_items(client),
+                }
+            elif command == "fields":
+                username, fields = await item_fields(
+                    client,
+                    str(request.get("itemId", "")),
+                    str(request.get("vaultId", "")),
+                )
+                response = {
+                    "ok": True,
+                    "username": username,
+                    "fields": fields,
+                }
+            elif command == "copy":
+                response = {
+                    "ok": True,
+                    "message": await copy_field(
+                        client,
+                        str(request.get("field", "")),
+                        str(request.get("itemId", "")),
+                        str(request.get("vaultId", "")),
+                    ),
+                }
+            elif command == "copy-field":
+                response = {
+                    "ok": True,
+                    "message": await copy_item_field(
+                        client,
+                        str(request.get("fieldId", "")),
+                        str(request.get("itemId", "")),
+                        str(request.get("vaultId", "")),
+                    ),
+                }
+            elif command == "open":
+                parsed = urlparse(str(request.get("url", "")))
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    raise PickerError("This login has no safe website URL.")
+                subprocess.Popen(
+                    [require_command("xdg-open"), str(request.get("url", ""))],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                response = {"ok": True, "message": "Opening login website."}
+            else:
+                raise PickerError("The picker sent an unsupported helper request.")
+        except Exception as error:
+            response = error_payload(error)
+            if not isinstance(error, PickerError):
+                # A failed SDK session should be recreated on an explicit retry.
+                client = None
+                client_account = ""
+
+        response["id"] = request_id
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+
+
+def main(arguments: list[str]) -> int:
+    try:
+        if arguments == ["serve"]:
+            return asyncio.run(command_serve())
+        if arguments == ["list"]:
+            return asyncio.run(command_list())
+        if len(arguments) == 2 and arguments[0] == "list":
+            return asyncio.run(command_list(arguments[1]))
+        if len(arguments) == 4 and arguments[0] == "copy":
+            return asyncio.run(command_copy(arguments[1], arguments[2], arguments[3]))
+        if len(arguments) == 5 and arguments[0] == "copy":
+            return asyncio.run(
+                command_copy(arguments[1], arguments[2], arguments[3], arguments[4])
+            )
+        if len(arguments) == 3 and arguments[0] == "fields":
+            return asyncio.run(command_fields(arguments[1], arguments[2]))
+        if len(arguments) == 4 and arguments[0] == "fields":
+            return asyncio.run(command_fields(arguments[1], arguments[2], arguments[3]))
+        if len(arguments) == 4 and arguments[0] == "copy-field":
+            return asyncio.run(command_copy_item_field(arguments[1], arguments[2], arguments[3]))
+        if len(arguments) == 5 and arguments[0] == "copy-field":
+            return asyncio.run(
+                command_copy_item_field(arguments[1], arguments[2], arguments[3], arguments[4])
+            )
+        if len(arguments) == 2 and arguments[0] == "open":
+            return command_open(arguments[1])
+        if len(arguments) == 2 and arguments[0] == "configure":
+            return command_configure(arguments[1])
+        if arguments == ["configuration"]:
+            return command_configuration()
+        if arguments == ["unconfigure"]:
+            return command_unconfigure()
+        raise PickerError(
+            "Usage: op-picker serve | configure ACCOUNT_NAME | configuration | unconfigure | list [ACCOUNT_NAME] | "
+            "fields ITEM_ID VAULT_ID [ACCOUNT_NAME] | copy FIELD ITEM_ID VAULT_ID [ACCOUNT_NAME] | "
+            "copy-field FIELD_ID ITEM_ID VAULT_ID [ACCOUNT_NAME] | open URL"
+        )
+    except ConfigurationRequired as error:
+        return emit(ok=False, error=str(error), needsConfiguration=True)
+    except PickerError as error:
+        return emit(ok=False, error=str(error))
+    except Exception as error:
+        return emit(ok=False, error=friendly_sdk_error(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "local.onepassword-picker",
+  "name": "1Password Picker",
+  "version": "0.9.3",
+  "author": "Local",
+  "license": "MIT",
+  "description": "Search 1Password logins with the official SDK and securely copy a selected field.",
+  "kinds": [
+    "service",
+    "overlay",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "overlay": "OnePasswordSettings.qml",
+    "barWidget": "OnePasswordPanel.qml"
+  },
+  "barWidget": {
+    "displayName": "1Password Picker",
+    "description": "Open a searchable 1Password login picker.",
+    "category": "Security",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
