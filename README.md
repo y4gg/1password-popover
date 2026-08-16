@@ -89,6 +89,20 @@ change does not appear, run:
 omarchy-shell shell rescanPlugins
 ```
 
+## Remove
+
+To delete the saved account name as well, open the plugin settings and click
+**Remove** before removing the plugin. Then run:
+
+```bash
+omarchy plugin remove local.onepassword-picker
+```
+
+Omarchy asks for confirmation, unloads the plugin, and safely removes or backs
+up its plugin directory. Removing the plugin does not delete
+`~/.config/omarchy/onepassword-picker.json`; use the settings action first if
+you do not want to keep that configuration.
+
 ## Security boundary
 
 The SDK supplies Login overviews for the initial search without decrypting
