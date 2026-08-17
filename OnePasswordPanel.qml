@@ -3,35 +3,35 @@ import QtQuick.Controls as Controls
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
-import "PickerModel.js" as PickerModel
+import "PopoverModel.js" as PopoverModel
 
-// Bar-owned, anchored picker. Logins remain visible on the left while the
+// Bar-owned, anchored popover. Logins remain visible on the left while the
 // selected login's fields appear in a details pane on the right, matching the
 // desktop 1Password interaction model.
 Panel {
   id: root
-  moduleName: "local.onepassword-picker"
-  ipcTarget: "local.onepassword-picker"
+  moduleName: "y4gg.1password-popover"
+  ipcTarget: "y4gg.1password-popover"
   manageIpc: false
 
   property string filterText: ""
   property int selectedIndex: 0
   property bool cursorActive: false
 
-  readonly property var picker: bar && bar.shell
-    ? bar.shell.serviceFor("local.onepassword-picker") : null
-  readonly property bool loading: picker ? picker.loading : false
-  readonly property bool actionPending: picker ? picker.actionPending : false
-  readonly property bool needsConfiguration: picker ? picker.needsConfiguration : false
-  readonly property var items: picker ? picker.items : []
-  readonly property var fields: picker ? picker.fields : []
-  readonly property bool fieldsLoading: picker ? picker.fieldsLoading : false
-  readonly property string fieldsError: picker ? picker.fieldsError : ""
-  readonly property var activeItem: picker ? picker.activeItem : null
-  readonly property string accountName: picker ? picker.accountName : ""
-  readonly property string errorMessage: picker
-    ? picker.errorMessage : "The shared 1Password service did not start."
-  readonly property string statusMessage: picker ? picker.statusMessage : ""
+  readonly property var popover: bar && bar.shell
+    ? bar.shell.serviceFor("y4gg.1password-popover") : null
+  readonly property bool loading: popover ? popover.loading : false
+  readonly property bool actionPending: popover ? popover.actionPending : false
+  readonly property bool needsConfiguration: popover ? popover.needsConfiguration : false
+  readonly property var items: popover ? popover.items : []
+  readonly property var fields: popover ? popover.fields : []
+  readonly property bool fieldsLoading: popover ? popover.fieldsLoading : false
+  readonly property string fieldsError: popover ? popover.fieldsError : ""
+  readonly property var activeItem: popover ? popover.activeItem : null
+  readonly property string accountName: popover ? popover.accountName : ""
+  readonly property string errorMessage: popover
+    ? popover.errorMessage : "The shared 1Password service did not start."
+  readonly property string statusMessage: popover ? popover.statusMessage : ""
   readonly property color fg: bar ? bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(fg, 1.4)
   readonly property color selectedFill: Style.selectedFillFor(fg, Color.accent)
@@ -55,7 +55,7 @@ Panel {
       cursorActive = false
       rebuildDisplay(items)
       rebuildFields(fields)
-      if (picker && !picker.hasSnapshot && !picker.loading) refresh()
+      if (popover && !popover.hasSnapshot && !popover.loading) refresh()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
       closeTimer.stop()
@@ -69,16 +69,16 @@ Panel {
   }
 
   function refresh() {
-    if (picker) picker.refresh()
+    if (popover) popover.refresh()
   }
 
   function rebuildDisplay(sourceRows) {
     displayModel.clear()
-    var rows = PickerModel.filterItems(sourceRows || [], filterText, 100)
+    var rows = PopoverModel.filterItems(sourceRows || [], filterText, 100)
     var activeIndex = -1
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i]
-      var subtitle = PickerModel.subtitle(row)
+      var subtitle = PopoverModel.subtitle(row)
       displayModel.append({
         itemId: row.itemId,
         vaultId: row.vaultId,
@@ -153,7 +153,7 @@ Panel {
   }
 
   function selectLogin(index) {
-    if (!picker || index < 0 || index >= displayModel.count || actionPending) return
+    if (!popover || index < 0 || index >= displayModel.count || actionPending) return
     selectedIndex = index
     cursorActive = true
     var row = displayModel.get(index)
@@ -170,7 +170,7 @@ Panel {
       url: row.url
     }
     fieldModel.clear()
-    picker.loadFields(selectedItem)
+    popover.loadFields(selectedItem)
   }
 
   function activateCurrent() {
@@ -178,22 +178,22 @@ Panel {
   }
 
   function copyField(index) {
-    if (!picker || index < 0 || index >= fieldModel.count || actionPending) return
+    if (!popover || index < 0 || index >= fieldModel.count || actionPending) return
     var field = fieldModel.get(index)
-    picker.copySelectedField({ fieldId: field.fieldId, label: field.title })
+    popover.copySelectedField({ fieldId: field.fieldId, label: field.title })
   }
 
   function retryFields() {
-    if (picker && activeItem) picker.loadFields(activeItem)
+    if (popover && activeItem) popover.loadFields(activeItem)
   }
 
   function openWebsite() {
-    if (!picker || !activeItem || !activeItem.url || actionPending) return
-    picker.runAction("open", activeItem)
+    if (!popover || !activeItem || !activeItem.url || actionPending) return
+    popover.runAction("open", activeItem)
   }
 
   IpcHandler {
-    target: "local.onepassword-picker"
+    target: "y4gg.1password-popover"
     function open(): void { root.open() }
     function close(): void { root.close() }
     function show(): void { root.open() }
@@ -213,7 +213,7 @@ Panel {
   }
 
   Connections {
-    target: root.picker
+    target: root.popover
     function onItemsUpdated(rows) { root.rebuildDisplay(rows) }
     function onFieldsLoaded(rows) { root.rebuildFields(rows) }
     function onActionSucceeded(message) {

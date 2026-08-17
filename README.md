@@ -1,4 +1,4 @@
-# 1Password Picker for Omarchy
+# 1Password Popover for Omarchy
 
 A native Omarchy 4 bar panel for searching 1Password Login items and quickly
 using the selected credential. It talks directly to the 1Password desktop app
@@ -14,11 +14,11 @@ one-time passwords never enter QML.
 - `Enter` on a selected login: show its fields
 - `Ctrl+L`: open the login URL
 - `Ctrl+R`: refresh login metadata
-- `Escape`: clear the search, then close the picker
+- `Escape`: clear the search, then close the popover
 
 The login list stays visible while its selected login's details are shown on
 the right, following the two-pane layout of the 1Password desktop app. Closing
-and reopening the picker keeps the most recently selected login visible.
+and reopening the popover keeps the most recently selected login visible.
 
 Copied values use Wayland's sensitive, one-paste clipboard mode. Selecting a
 result never types into a window automatically.
@@ -38,14 +38,14 @@ installed globally.
 In 1Password, turn on **Settings > Security > Unlock using system
 authentication**, then **Settings > Developer > Integrate with other apps**.
 
-Click the 1Password icon in the bar to open the anchored picker. Use the gear
+Click the 1Password icon in the bar to open the anchored popover. Use the gear
 in its header to open the separate settings window, then enter the account name
 exactly as it appears at the top of the 1Password sidebar. This follows the
 same panel-and-settings interaction used by Omarchy's Home Assistant plugin.
 
 One shell-wide service owns the persistent SDK helper (the same architecture as
 the Home Assistant plugin), so approving 1Password once authorizes subsequent
-picker opens and copy actions across every monitor. 1Password may ask again
+popover opens and copy actions across every monitor. 1Password may ask again
 after ten minutes without SDK activity or after the desktop app is locked.
 The service keeps the fetched Login index in memory, so reopening the panel is
 instant; press `Ctrl+R` when you want to fetch account changes from 1Password.
@@ -53,33 +53,33 @@ instant; press `Ctrl+R` when you want to fetch account changes from 1Password.
 The same value can be configured from a terminal as a fallback:
 
 ```bash
-omarchy-1password-picker/bin/op-picker configure "Your 1Password account name"
+1password-popover/bin/op-popover configure "Your 1Password account name"
 ```
 
 This writes only the non-secret account name to
-`~/.config/omarchy/onepassword-picker.json`. For an ephemeral override, set
+`~/.config/omarchy/onepassword-popover.json`. For an ephemeral override, set
 `OP_ACCOUNT_NAME` in the environment that starts `omarchy-shell`.
 
 ## Install
 
 ```bash
-git clone https://github.com/y4gg/omarchy-1password-picker.git
+git clone https://github.com/y4gg/1password-popover.git
 mkdir -p ~/.config/omarchy/plugins
-mkdir -p ~/.config/omarchy/plugins/local.onepassword-picker
+mkdir -p ~/.config/omarchy/plugins/y4gg.1password-popover
 rsync -a \
   --exclude='.git/' \
   --exclude='__pycache__/' \
   --exclude='*.pyc' \
-  omarchy-1password-picker/ \
-  ~/.config/omarchy/plugins/local.onepassword-picker/
+  1password-popover/ \
+  ~/.config/omarchy/plugins/y4gg.1password-popover/
 omarchy-shell shell rescanPlugins
-omarchy plugin enable local.onepassword-picker --section right
+omarchy plugin enable y4gg.1password-popover --section right
 ```
 
 Open it from the bar, or bind a key to:
 
 ```bash
-omarchy-shell local.onepassword-picker toggle
+omarchy-shell y4gg.1password-popover toggle
 ```
 
 Plugin files under `~/.config/omarchy/plugins/` hot-reload when changed. If a
@@ -95,12 +95,12 @@ To delete the saved account name as well, open the plugin settings and click
 **Remove** before removing the plugin. Then run:
 
 ```bash
-omarchy plugin remove local.onepassword-picker
+omarchy plugin remove y4gg.1password-popover
 ```
 
 Omarchy asks for confirmation, unloads the plugin, and safely removes or backs
 up its plugin directory. Removing the plugin does not delete
-`~/.config/omarchy/onepassword-picker.json`; use the settings action first if
+`~/.config/omarchy/onepassword-popover.json`; use the settings action first if
 you do not want to keep that configuration.
 
 ## Security boundary

@@ -29,15 +29,15 @@ from typing import Any
 from urllib.parse import urlparse
 
 
-INTEGRATION_NAME = "Omarchy 1Password Picker"
+INTEGRATION_NAME = "Omarchy 1Password Popover"
 INTEGRATION_VERSION = "0.9.3"
 
 
-class PickerError(RuntimeError):
+class PopoverError(RuntimeError):
     """An error whose message is safe to show in the overlay."""
 
 
-class ConfigurationRequired(PickerError):
+class ConfigurationRequired(PopoverError):
     """The desktop SDK account name has not been configured yet."""
 
 
@@ -49,13 +49,13 @@ def emit(*, ok: bool, **values: Any) -> int:
 def config_path() -> Path:
     configured_root = os.environ.get("XDG_CONFIG_HOME", "").strip()
     root = Path(configured_root).expanduser() if configured_root else Path.home() / ".config"
-    return root / "omarchy" / "onepassword-picker.json"
+    return root / "omarchy" / "onepassword-popover.json"
 
 
 def valid_account_name(value: Any) -> str:
     name = str(value or "").strip()
     if not name or len(name) > 256 or any(ord(character) < 32 for character in name):
-        raise PickerError("The 1Password account name is missing or invalid.")
+        raise PopoverError("The 1Password account name is missing or invalid.")
     return name
 
 
@@ -69,16 +69,16 @@ def account_name() -> str:
         configured = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ConfigurationRequired(
-            "Configure the 1Password account from the picker's gear button, or run "
-            "bin/op-picker configure \"YOUR 1PASSWORD ACCOUNT NAME\"."
+            "Configure the 1Password account from the popover's gear button, or run "
+            "bin/op-popover configure \"YOUR 1PASSWORD ACCOUNT NAME\"."
         ) from error
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise PickerError(
-            "The picker configuration is invalid. Run bin/op-picker configure again."
+        raise PopoverError(
+            "The popover configuration is invalid. Run bin/op-popover configure again."
         ) from error
 
     if not isinstance(configured, dict):
-        raise PickerError("The picker configuration is invalid. Run bin/op-picker configure again.")
+        raise PopoverError("The popover configuration is invalid. Run bin/op-popover configure again.")
     return valid_account_name(configured.get("accountName"))
 
 
@@ -93,7 +93,7 @@ def command_configure(name: str) -> int:
             mode="w",
             encoding="utf-8",
             dir=destination.parent,
-            prefix=".onepassword-picker-",
+            prefix=".onepassword-popover-",
             delete=False,
         ) as temporary:
             temporary_name = temporary.name
@@ -125,7 +125,7 @@ def command_unconfigure() -> int:
     except FileNotFoundError:
         pass
     except OSError as error:
-        raise PickerError("Could not remove the 1Password account configuration.") from error
+        raise PopoverError("Could not remove the 1Password account configuration.") from error
     environment_account = os.environ.get("OP_ACCOUNT_NAME", "").strip()
     if environment_account:
         account = valid_account_name(environment_account)
@@ -142,7 +142,7 @@ def load_sdk() -> tuple[Any, Any, Any]:
     try:
         from onepassword import Client, DesktopAuth, ItemFieldType
     except ImportError as error:
-        raise PickerError(
+        raise PopoverError(
             "The 1Password SDK is unavailable. Run this helper directly with uv installed."
         ) from error
     return Client, DesktopAuth, ItemFieldType
@@ -166,7 +166,7 @@ def friendly_sdk_error(error: Exception) -> str:
     if any(word in message for word in ("cancel", "denied", "dismiss")):
         return "1Password access was canceled."
     if "account" in message and any(word in message for word in ("not found", "unknown", "match")):
-        return "The configured 1Password account was not found. Run bin/op-picker configure again."
+        return "The configured 1Password account was not found. Run bin/op-popover configure again."
     if any(word in message for word in ("could not connect", "connection refused", "unavailable")):
         return "Could not connect to 1Password. Open and unlock the desktop app, then retry."
     return (
@@ -225,7 +225,7 @@ async def command_list(account_override: str | None = None) -> int:
 
 def item_scope(item_id: str, vault_id: str) -> tuple[str, str]:
     if not item_id or len(item_id) > 256 or not vault_id or len(vault_id) > 256:
-        raise PickerError("The selected login is missing its 1Password identifiers.")
+        raise PopoverError("The selected login is missing its 1Password identifiers.")
     return vault_id, item_id
 
 
@@ -252,7 +252,7 @@ def selected_field(item: Any, field: str, item_field_type: Any) -> str:
                 return code
         return ""
 
-    raise PickerError("Unsupported credential field.")
+    raise PopoverError("Unsupported credential field.")
 
 
 def field_value(candidate: Any, item_field_type: Any) -> str:
@@ -312,7 +312,7 @@ async def copy_item_field(
     vault_id: str,
 ) -> str:
     if not field_id or len(field_id) > 256:
-        raise PickerError("The selected field is missing its 1Password identifier.")
+        raise PopoverError("The selected field is missing its 1Password identifier.")
 
     _, _, ItemFieldType = load_sdk()
     vault_id, item_id = item_scope(item_id, vault_id)
@@ -323,16 +323,16 @@ async def copy_item_field(
         value = field_value(candidate, ItemFieldType)
         label = str(getattr(candidate, "title", "") or "").strip() or field_id
         if not value:
-            raise PickerError(f"The {label} field is empty.")
+            raise PopoverError(f"The {label} field is empty.")
         copy_to_clipboard(value)
         return f"{label} copied for one paste."
-    raise PickerError("That field no longer exists on this login. Refresh and retry.")
+    raise PopoverError("That field no longer exists on this login. Refresh and retry.")
 
 
 def require_command(name: str) -> str:
     path = shutil.which(name)
     if not path:
-        raise PickerError(f"Required command is not installed: {name}")
+        raise PopoverError(f"Required command is not installed: {name}")
     return path
 
 
@@ -345,7 +345,7 @@ def copy_to_clipboard(value: str) -> None:
         check=False,
     )
     if clipboard.returncode != 0:
-        raise PickerError("Could not access the Wayland clipboard.")
+        raise PopoverError("Could not access the Wayland clipboard.")
 
 
 async def copy_field(
@@ -357,14 +357,14 @@ async def copy_field(
     labels = {"username": "Username", "password": "Password", "otp": "One-time password"}
     label = labels.get(field)
     if label is None:
-        raise PickerError("Unsupported credential field.")
+        raise PopoverError("Unsupported credential field.")
 
     _, _, ItemFieldType = load_sdk()
     vault_id, item_id = item_scope(item_id, vault_id)
     item = await client.items.get(vault_id, item_id)
     value = selected_field(item, field, ItemFieldType)
     if not value:
-        raise PickerError(f"This login has no {label.lower()} field.")
+        raise PopoverError(f"This login has no {label.lower()} field.")
 
     copy_to_clipboard(value)
     return f"{label} copied for one paste."
@@ -406,7 +406,7 @@ async def command_copy(
 def command_open(url: str) -> int:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise PickerError("This login has no safe website URL.")
+        raise PopoverError("This login has no safe website URL.")
 
     subprocess.Popen(
         [require_command("xdg-open"), url],
@@ -421,7 +421,7 @@ def command_open(url: str) -> int:
 def error_payload(error: Exception) -> dict[str, Any]:
     if isinstance(error, ConfigurationRequired):
         return {"ok": False, "error": str(error), "needsConfiguration": True}
-    if isinstance(error, PickerError):
+    if isinstance(error, PopoverError):
         return {"ok": False, "error": str(error)}
     return {"ok": False, "error": friendly_sdk_error(error)}
 
@@ -444,7 +444,7 @@ async def command_serve() -> int:
         try:
             request = json.loads(line)
             if not isinstance(request, dict):
-                raise PickerError("The picker sent an invalid helper request.")
+                raise PopoverError("The popover sent an invalid helper request.")
             request_id = request.get("id")
             command = str(request.get("command", ""))
 
@@ -494,7 +494,7 @@ async def command_serve() -> int:
             elif command == "open":
                 parsed = urlparse(str(request.get("url", "")))
                 if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-                    raise PickerError("This login has no safe website URL.")
+                    raise PopoverError("This login has no safe website URL.")
                 subprocess.Popen(
                     [require_command("xdg-open"), str(request.get("url", ""))],
                     stdin=subprocess.DEVNULL,
@@ -504,10 +504,10 @@ async def command_serve() -> int:
                 )
                 response = {"ok": True, "message": "Opening login website."}
             else:
-                raise PickerError("The picker sent an unsupported helper request.")
+                raise PopoverError("The popover sent an unsupported helper request.")
         except Exception as error:
             response = error_payload(error)
-            if not isinstance(error, PickerError):
+            if not isinstance(error, PopoverError):
                 # A failed SDK session should be recreated on an explicit retry.
                 client = None
                 client_account = ""
@@ -548,14 +548,14 @@ def main(arguments: list[str]) -> int:
             return command_configuration()
         if arguments == ["unconfigure"]:
             return command_unconfigure()
-        raise PickerError(
-            "Usage: op-picker serve | configure ACCOUNT_NAME | configuration | unconfigure | list [ACCOUNT_NAME] | "
+        raise PopoverError(
+            "Usage: op-popover serve | configure ACCOUNT_NAME | configuration | unconfigure | list [ACCOUNT_NAME] | "
             "fields ITEM_ID VAULT_ID [ACCOUNT_NAME] | copy FIELD ITEM_ID VAULT_ID [ACCOUNT_NAME] | "
             "copy-field FIELD_ID ITEM_ID VAULT_ID [ACCOUNT_NAME] | open URL"
         )
     except ConfigurationRequired as error:
         return emit(ok=False, error=str(error), needsConfiguration=True)
-    except PickerError as error:
+    except PopoverError as error:
         return emit(ok=False, error=str(error))
     except Exception as error:
         return emit(ok=False, error=friendly_sdk_error(error))

@@ -1,6 +1,6 @@
 import QtQuick
 import Quickshell.Io
-import "PickerModel.js" as PickerModel
+import "PopoverModel.js" as PopoverModel
 
 // Mounted once per shell session. Bar widgets are mounted once per monitor,
 // so the SDK process and its per-process 1Password authorization belong here.
@@ -25,7 +25,7 @@ QtObject {
   property var queuedRequests: []
   property var requestKinds: ({})
 
-  readonly property string helperPath: Qt.resolvedUrl("bin/op-picker").toString().replace(/^file:\/\//, "")
+  readonly property string helperPath: Qt.resolvedUrl("bin/op-popover").toString().replace(/^file:\/\//, "")
 
   signal actionSucceeded(string message)
   signal itemsUpdated(var rows)
@@ -108,7 +108,7 @@ QtObject {
   }
 
   function handleList(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     loading = false
     statusMessage = ""
     if (!response.ok) {
@@ -125,7 +125,7 @@ QtObject {
   }
 
   function handleAction(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     actionPending = false
     if (!response.ok) {
       statusMessage = ""
@@ -138,7 +138,7 @@ QtObject {
   }
 
   function handleFields(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     fieldsLoading = false
     statusMessage = ""
     if (!response.ok) {
@@ -162,7 +162,7 @@ QtObject {
       username: value,
       vault: activeItem.vault || "",
       domain: activeItem.domain || "",
-      subtitle: PickerModel.subtitle({
+      subtitle: PopoverModel.subtitle({
         username: value,
         domain: activeItem.domain || "",
         vault: activeItem.vault || ""
@@ -186,7 +186,7 @@ QtObject {
   }
 
   function handleOpen(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     actionPending = false
     if (!response.ok) {
       statusMessage = ""

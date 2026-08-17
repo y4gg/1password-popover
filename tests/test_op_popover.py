@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "bin" / "op-picker"
+HELPER = ROOT / "bin" / "op-popover"
 
 
 FAKE_SDK = r'''
@@ -78,7 +78,7 @@ class Client:
     @classmethod
     async def authenticate(cls, auth, integration_name, integration_version):
         assert auth.account_name == "Test Account"
-        assert integration_name == "Omarchy 1Password Picker"
+        assert integration_name == "Omarchy 1Password Popover"
         assert integration_version == "0.9.3"
         auth_count_file = os.environ.get("FAKE_AUTH_COUNT_FILE")
         if auth_count_file:
@@ -95,7 +95,7 @@ def executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-class OpPickerTests(unittest.TestCase):
+class OpPopoverTests(unittest.TestCase):
     def run_helper(
         self,
         *arguments: str,
@@ -193,12 +193,12 @@ class OpPickerTests(unittest.TestCase):
         self.assertIn("officialLogo.status === Image.Null || officialLogo.status === Image.Error", logo)
         self.assertIn('<svg viewBox="0 0 32 32"', logo_asset)
         self.assertIn('path fill="white"', logo_asset)
-        self.assertIn('serviceFor("local.onepassword-picker")', panel)
-        self.assertIn("!picker.hasSnapshot", panel)
+        self.assertIn('serviceFor("y4gg.1password-popover")', panel)
+        self.assertIn("!popover.hasSnapshot", panel)
         self.assertIn("if (accountName) return accountName", panel)
         self.assertNotIn('return displayModel.count +', panel)
         self.assertIn("var selectedItem = {", panel)
-        self.assertIn("picker.loadFields(selectedItem)", panel)
+        self.assertIn("popover.loadFields(selectedItem)", panel)
         self.assertIn("function onFieldsLoaded(rows)", panel)
         self.assertIn("ListModel { id: fieldModel }", panel)
         self.assertIn("id: loginPane", panel)
@@ -227,7 +227,7 @@ class OpPickerTests(unittest.TestCase):
         self.assertIn('response.id === activeFieldsRequestId', service)
         self.assertIn("rememberUsername(response.username)", service)
         self.assertIn("replacement.username = value", service)
-        self.assertIn("username: text(value.username)", (ROOT / "PickerModel.js").read_text(encoding="utf-8"))
+        self.assertIn("username: text(value.username)", (ROOT / "PopoverModel.js").read_text(encoding="utf-8"))
 
     def test_service_explicitly_publishes_every_login_collection_update(self) -> None:
         service = (ROOT / "Service.qml").read_text(encoding="utf-8")
@@ -273,8 +273,8 @@ class OpPickerTests(unittest.TestCase):
         self.assertNotIn("never-copy-seed", response.stdout)
         self.assertNotIn("custom-secret-value", response.stdout)
 
-    def test_picker_filters_overview_metadata_then_selected_username(self) -> None:
-        model = (ROOT / "PickerModel.js").read_text(encoding="utf-8")
+    def test_popover_filters_overview_metadata_then_selected_username(self) -> None:
+        model = (ROOT / "PopoverModel.js").read_text(encoding="utf-8")
         script = model.replace(".pragma library\n", "", 1) + r'''
 const items = [{
   id: "item-1", title: "Example", username: "", vaultId: "vault-1",
@@ -410,7 +410,7 @@ value=$(cat)
 
         self.assertEqual(response.returncode, 1)
         payload = json.loads(response.stdout)
-        self.assertIn("op-picker configure", payload["error"])
+        self.assertIn("op-popover configure", payload["error"])
         self.assertTrue(payload["needsConfiguration"])
 
     def test_configure_writes_private_per_user_configuration(self) -> None:
@@ -427,7 +427,7 @@ value=$(cat)
                 env=environment,
             )
 
-            destination = config_root / "omarchy" / "onepassword-picker.json"
+            destination = config_root / "omarchy" / "onepassword-popover.json"
             self.assertEqual(response.returncode, 0)
             self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), {"accountName": "My Account"})
             self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
@@ -462,7 +462,7 @@ value=$(cat)
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment, check=True,
             )
             self.assertFalse(json.loads(removed.stdout)["configured"])
-            self.assertFalse((Path(directory) / "omarchy" / "onepassword-picker.json").exists())
+            self.assertFalse((Path(directory) / "omarchy" / "onepassword-popover.json").exists())
 
     def test_open_rejects_non_http_urls(self) -> None:
         response = self.run_helper("open", "file:///tmp/not-allowed", sdk=False)

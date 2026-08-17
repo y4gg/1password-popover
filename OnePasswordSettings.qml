@@ -5,7 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons
 import qs.Ui
-import "PickerModel.js" as PickerModel
+import "PopoverModel.js" as PopoverModel
 
 // Separate settings surface, summoned by OnePasswordPanel.qml's gear.
 Item {
@@ -24,7 +24,7 @@ Item {
   property string errorMessage: ""
   property string statusMessage: ""
 
-  readonly property string helperPath: Qt.resolvedUrl("bin/op-picker").toString().replace(/^file:\/\//, "")
+  readonly property string helperPath: Qt.resolvedUrl("bin/op-popover").toString().replace(/^file:\/\//, "")
   readonly property string family: Style.font.menuFamily
   readonly property color background: Color.menu.background
   readonly property color foreground: Color.menu.text
@@ -44,7 +44,7 @@ Item {
   function dismiss() {
     opened = false
     if (shell && typeof shell.hide === "function")
-      shell.hide((manifest && manifest.id) || "local.onepassword-picker")
+      shell.hide((manifest && manifest.id) || "y4gg.1password-popover")
   }
 
   function loadConfiguration() {
@@ -83,7 +83,7 @@ Item {
   }
 
   function handleRead(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     loading = false
     if (!response.ok) {
       errorMessage = response.error || "Could not read the 1Password configuration."
@@ -96,7 +96,7 @@ Item {
   }
 
   function handleWrite(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     saving = false
     if (!response.ok) {
       statusMessage = ""
@@ -107,12 +107,12 @@ Item {
     configuredAccount = writeProc.pendingAccount
     accountDraft = configuredAccount
     errorMessage = ""
-    statusMessage = "Account saved. Open the picker to authorize with 1Password."
+    statusMessage = "Account saved. Open the popover to authorize with 1Password."
     if (service) service.invalidate()
   }
 
   function handleRemove(raw) {
-    var response = PickerModel.parseResponse(raw)
+    var response = PopoverModel.parseResponse(raw)
     removing = false
     if (!response.ok) {
       statusMessage = ""

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "local.onepassword-picker",
-  "name": "1Password Picker",
+  "id": "y4gg.1password-popover",
+  "name": "1Password Popover",
   "version": "0.9.3",
   "author": "Local",
   "license": "MIT",
@@ -18,8 +18,8 @@
     "barWidget": "OnePasswordPanel.qml"
   },
   "barWidget": {
-    "displayName": "1Password Picker",
-    "description": "Open a searchable 1Password login picker.",
+    "displayName": "1Password Popover",
+    "description": "Open a searchable 1Password login popover.",
     "category": "Security",
     "allowMultiple": false,
     "defaultSection": "right"

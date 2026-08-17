@@ -1,7 +1,7 @@
 import QtQuick
 import qs.Commons
 
-// Shared 1Password mark for the bar and picker hero. The chosen monochrome
+// Shared 1Password mark for the bar and popover hero. The chosen monochrome
 // SVG is bundled with the plugin so both surfaces always render the same asset.
 Item {
   id: root
