@@ -63,17 +63,7 @@ This writes only the non-secret account name to
 ## Install
 
 ```bash
-git clone https://github.com/y4gg/1password-popover.git
-mkdir -p ~/.config/omarchy/plugins
-mkdir -p ~/.config/omarchy/plugins/y4gg.1password-popover
-rsync -a \
-  --exclude='.git/' \
-  --exclude='__pycache__/' \
-  --exclude='*.pyc' \
-  1password-popover/ \
-  ~/.config/omarchy/plugins/y4gg.1password-popover/
-omarchy-shell shell rescanPlugins
-omarchy plugin enable y4gg.1password-popover --section right
+omarchy plugin add https://github.com/y4gg/1password-popover.git --enable
 ```
 
 Open it from the bar, or bind a key to:
