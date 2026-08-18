@@ -32,11 +32,17 @@ class DesktopAuth:
 
 class Vaults:
     async def list(self):
+        if os.environ.get("FAKE_SDK_MODE") == "vault-permission-error":
+            return [Value(id="vault-0", title="Restricted"), Value(id="vault-1", title="Personal")]
         return [Value(id="vault-1", title="Personal")]
 
 
 class Items:
     async def list(self, vault_id):
+        if vault_id == "vault-0":
+            raise RuntimeError(
+                "you do not have the right permissions to perform this action: performing an item operation"
+            )
         assert vault_id == "vault-1"
         return [
             Value(
@@ -156,6 +162,14 @@ class OpPopoverTests(unittest.TestCase):
         )
         self.assertNotIn("super-secret-password", response.stdout)
         self.assertNotIn("never-copy-seed", response.stdout)
+
+    def test_list_skips_vaults_the_desktop_integration_cannot_read(self) -> None:
+        response = self.run_helper("list", environment={"FAKE_SDK_MODE": "vault-permission-error"})
+
+        self.assertEqual(response.returncode, 0)
+        payload = json.loads(response.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual([item["vault"] for item in payload["items"]], ["Personal"])
 
     def test_list_accepts_account_name_from_gui_payload(self) -> None:
         response = self.run_helper(

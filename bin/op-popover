@@ -197,7 +197,11 @@ async def list_items(client: Any) -> list[dict[str, str]]:
         vault_name = str(getattr(vault, "title", "") or "")
         if not vault_id:
             continue
-        for overview in await client.items.list(vault_id):
+        try:
+            overviews = await client.items.list(vault_id)
+        except Exception:
+            continue  # vault the desktop integration may not read
+        for overview in overviews:
             if enum_value(getattr(overview, "category", "")) != "Login":
                 continue
             url = first_website(getattr(overview, "websites", []))
